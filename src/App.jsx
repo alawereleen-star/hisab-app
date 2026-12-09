@@ -1,14 +1,102 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import "./App.css";
 
-const PRODUCTS = [
-  { name: "جاكيت شتوي", stock: 18, cost: 15.0, price: 24.0 },
-  { name: "كنزة صوف", stock: 22, cost: 10.0, price: 17.5 },
-  { name: "بنطال قماش", stock: 16, cost: 12.0, price: 19.0 },
-];
+const STORAGE_KEY = "hisab_store_inventory_v1";
+
+const DEFAULT_ACCOUNTS = ["حساب الأواعي", "حساب المكتبة"];
+
+const DEFAULT_PRODUCTS_BY_ACCOUNT = {
+  "حساب الأواعي": [
+    {
+      id: "cloth-1",
+      name: "بجامة قطن فليس",
+      category: "أواعي",
+      stock: 14,
+      cost: 11.0,
+      price: 18.0,
+    },
+    {
+      id: "cloth-2",
+      name: "طقم دواخل قطني",
+      category: "أواعي",
+      stock: 20,
+      cost: 4.5,
+      price: 8.0,
+    },
+  ],
+  "حساب المكتبة": [],
+};
+
+const DEFAULT_ENTRIES_BY_ACCOUNT = {
+  "حساب الأواعي": [],
+  "حساب المكتبة": [],
+};
+
+function loadInitialState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return {
+        accounts: DEFAULT_ACCOUNTS,
+        selectedAccount: "حساب الأواعي",
+        productsByAccount: DEFAULT_PRODUCTS_BY_ACCOUNT,
+        entriesByAccount: DEFAULT_ENTRIES_BY_ACCOUNT,
+      };
+    }
+    const parsed = JSON.parse(raw);
+    const accounts =
+      Array.isArray(parsed.accounts) && parsed.accounts.length > 0
+        ? parsed.accounts
+        : DEFAULT_ACCOUNTS;
+
+    const selectedAccount = accounts.includes(parsed.selectedAccount)
+      ? parsed.selectedAccount
+      : accounts[0];
+
+    const productsByAccount = { ...DEFAULT_PRODUCTS_BY_ACCOUNT };
+    if (parsed.productsByAccount && typeof parsed.productsByAccount === "object") {
+      Object.assign(productsByAccount, parsed.productsByAccount);
+    }
+    accounts.forEach((acc) => {
+      if (!Array.isArray(productsByAccount[acc])) {
+        productsByAccount[acc] = [];
+      }
+    });
+
+    const entriesByAccount = { ...DEFAULT_ENTRIES_BY_ACCOUNT };
+    if (parsed.entriesByAccount && typeof parsed.entriesByAccount === "object") {
+      Object.assign(entriesByAccount, parsed.entriesByAccount);
+    }
+    accounts.forEach((acc) => {
+      if (!Array.isArray(entriesByAccount[acc])) {
+        entriesByAccount[acc] = [];
+      }
+    });
+
+    return {
+      accounts,
+      selectedAccount,
+      productsByAccount,
+      entriesByAccount,
+    };
+  } catch {
+    return {
+      accounts: DEFAULT_ACCOUNTS,
+      selectedAccount: "حساب الأواعي",
+      productsByAccount: DEFAULT_PRODUCTS_BY_ACCOUNT,
+      entriesByAccount: DEFAULT_ENTRIES_BY_ACCOUNT,
+    };
+  }
+}
+
 export default function App() {
-  const [accounts, setAccounts] = useState(["حساب المكتب", "حساب الأواعي"]);
-  const [selectedAccount, setSelectedAccount] = useState("حساب المكتب");
+  const initial = useMemo(() => loadInitialState(), []);
+
+  const [accounts, setAccounts] = useState(initial.accounts);
+  const [selectedAccount, setSelectedAccount] = useState(initial.selectedAccount);
+  const [productsByAccount, setProductsByAccount] = useState(initial.productsByAccount);
+  const [entriesByAccount, setEntriesByAccount] = useState(initial.entriesByAccount);
+
   const [showAddForm, setShowAddForm] = useState(false);
   const [newAccountName, setNewAccountName] = useState("");
 
@@ -18,27 +106,21 @@ export default function App() {
   const [unlockText, setUnlockText] = useState("دخول");
   const [isEntering, setIsEntering] = useState(false);
 
-  // "lock" | "sale" | "purchase" | "expense" | "summary"
+  // "lock" | "sale" | "purchase" | "expense" | "summary" | "inventory"
   const [screen, setScreen] = useState("lock");
   const [filterType, setFilterType] = useState("الكل");
 
-  const [entriesByAccount, setEntriesByAccount] = useState({
-    "حساب المكتب": [
-      { id: 1, kind: "بيع", title: "جاكيت شتوي (×2)", amount: 48.0, profit: 18.0, time: "11:45 ص" },
-      { id: 2, kind: "مصروف", title: "كهرباء - فاتورة المحل", amount: -35.0, profit: 0, time: "10:20 ص" },
-      { id: 3, kind: "شراء", title: "جاكيت شتوي (×12)", amount: -180.0, profit: 0, time: "09:30 ص" },
-    ],
-    "حساب الأواعي": [
-      { id: 1, kind: "بيع", title: "كنزة صوف (×3)", amount: 52.5, profit: 22.5, time: "01:15 م" },
-    ],
-  });
-
   // حقول البيع والشراء
   const [selectedProductIndex, setSelectedProductIndex] = useState(0);
-  const [qty, setQty] = useState(2);
-  const [unitPrice, setUnitPrice] = useState(14.0);
-  const [unitCost, setUnitCost] = useState(9.5);
+  const [qty, setQty] = useState(1);
+  const [unitPrice, setUnitPrice] = useState(0);
+  const [unitCost, setUnitCost] = useState(0);
   const [note, setNote] = useState("");
+
+  // إضافة صنف جديد مباشرةً من واجهة الشراء
+  const [isNewPurchaseItem, setIsNewPurchaseItem] = useState(false);
+  const [newPurchaseName, setNewPurchaseName] = useState("");
+  const [newPurchaseSalePrice, setNewPurchaseSalePrice] = useState("");
 
   // حقول المصروف
   const [expenseCategory, setExpenseCategory] = useState("كهرباء");
@@ -50,8 +132,55 @@ export default function App() {
   const [journalPhotoName, setJournalPhotoName] = useState("");
   const [formMsg, setFormMsg] = useState("");
 
+  // واجهة الجرد: بحث وإضافة وتعديل وحذف
+  const [inventorySearch, setInventorySearch] = useState("");
+  const [editingProductId, setEditingProductId] = useState(null);
+  const [prodName, setProdName] = useState("");
+  const [prodStock, setProdStock] = useState("");
+  const [prodCost, setProdCost] = useState("");
+  const [prodPrice, setProdPrice] = useState("");
+  const [invMsg, setInvMsg] = useState("");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          accounts,
+          selectedAccount,
+          productsByAccount,
+          entriesByAccount,
+        })
+      );
+    } catch {
+      // تجاهل أخطاء المساحة التخزينية إذا حصلت
+    }
+  }, [accounts, selectedAccount, productsByAccount, entriesByAccount]);
+
+  const currentProducts = productsByAccount[selectedAccount] || [];
   const currentEntries = entriesByAccount[selectedAccount] || [];
-  const currentProduct = PRODUCTS[selectedProductIndex] || PRODUCTS[0];
+
+  const safeIndex =
+    currentProducts.length === 0
+      ? 0
+      : Math.min(selectedProductIndex, currentProducts.length - 1);
+
+  const currentProduct = currentProducts[safeIndex] || null;
+
+  useEffect(() => {
+    if (!currentProduct) {
+      setUnitPrice(0);
+      if (!isNewPurchaseItem) {
+        setUnitCost(0);
+      }
+      return;
+    }
+    if (screen === "sale") {
+      setUnitPrice(currentProduct.price);
+    } else if (screen === "purchase" && !isNewPurchaseItem) {
+      setUnitCost(currentProduct.cost);
+    }
+  }, [safeIndex, screen, currentProduct, isNewPurchaseItem]);
 
   const totalSales = currentEntries
     .filter((e) => e.kind === "بيع")
@@ -81,14 +210,27 @@ export default function App() {
           return true;
         });
 
+  const filteredInventory = currentProducts.filter((item) => {
+    const q = inventorySearch.trim().toLowerCase();
+    if (!q) return true;
+    return item.name.toLowerCase().includes(q);
+  });
+
+  const totalInventoryPieces = currentProducts.reduce(
+    (sum, item) => sum + (Number(item.stock) || 0),
+    0
+  );
+
   const handleAddAccount = () => {
     const clean = newAccountName.trim();
     if (!clean) return;
     if (!accounts.includes(clean)) {
       setAccounts((prev) => [...prev, clean]);
+      setProductsByAccount((prev) => ({ ...prev, [clean]: [] }));
       setEntriesByAccount((prev) => ({ ...prev, [clean]: [] }));
     }
     setSelectedAccount(clean);
+    setSelectedProductIndex(0);
     setNewAccountName("");
     setShowAddForm(false);
   };
@@ -105,19 +247,22 @@ export default function App() {
       setIsEntering(false);
       setUnlockText("دخول");
       setPin("");
-      setScreen("sale");
-    }, 600);
+      setScreen("inventory");
+    }, 500);
   };
 
   const switchTab = (nextScreen) => {
     setScreen(nextScreen);
     setFormMsg("");
+    setInvMsg("");
     setNote("");
-    if (nextScreen === "sale") {
-      setQty(2);
+    setQty(1);
+    setIsNewPurchaseItem(false);
+    setNewPurchaseName("");
+    setNewPurchaseSalePrice("");
+    if (nextScreen === "sale" && currentProduct) {
       setUnitPrice(currentProduct.price);
-    } else if (nextScreen === "purchase") {
-      setQty(12);
+    } else if (nextScreen === "purchase" && currentProduct) {
       setUnitCost(currentProduct.cost);
     } else if (nextScreen === "expense") {
       setExpenseAmount(35.0);
@@ -127,9 +272,11 @@ export default function App() {
   const handleProductChange = (idx) => {
     const index = Number(idx);
     setSelectedProductIndex(index);
-    const prod = PRODUCTS[index] || PRODUCTS[0];
-    setUnitPrice(prod.price);
-    setUnitCost(prod.cost);
+    const prod = currentProducts[index];
+    if (prod) {
+      setUnitPrice(prod.price);
+      setUnitCost(prod.cost);
+    }
   };
 
   const handleCameraChange = (e) => {
@@ -148,16 +295,35 @@ export default function App() {
     }));
   };
 
+  const updateProductStock = (productId, deltaStock) => {
+    setProductsByAccount((prev) => {
+      const list = prev[selectedAccount] || [];
+      return {
+        ...prev,
+        [selectedAccount]: list.map((p) =>
+          p.id === productId
+            ? { ...p, stock: Math.max(0, (Number(p.stock) || 0) + deltaStock) }
+            : p
+        ),
+      };
+    });
+  };
+
   const handleSaveSale = () => {
+    if (!currentProduct) {
+      setFormMsg("لا يوجد صنف في هذا الحساب. أضف صنفاً من واجهة الجرد أولاً.");
+      return;
+    }
     const cleanQty = Math.max(1, Number(qty) || 1);
     const cleanPrice = Math.max(0, Number(unitPrice) || 0);
     const total = cleanQty * cleanPrice;
-    const profit = cleanQty * Math.max(0, cleanPrice - currentProduct.cost);
+    const profit = cleanQty * Math.max(0, cleanPrice - Number(currentProduct.cost || 0));
 
     const titleText = note.trim()
       ? currentProduct.name + " (×" + cleanQty + ") - " + note.trim()
       : currentProduct.name + " (×" + cleanQty + ")";
 
+    updateProductStock(currentProduct.id, -cleanQty);
     addEntryToAccount({
       id: Date.now(),
       kind: "بيع",
@@ -168,6 +334,7 @@ export default function App() {
     });
 
     setNote("");
+    setFormMsg("");
     setScreen("summary");
   };
 
@@ -176,10 +343,64 @@ export default function App() {
     const cleanCost = Math.max(0, Number(unitCost) || 0);
     const total = cleanQty * cleanCost;
 
+    if (isNewPurchaseItem) {
+      const cleanName = newPurchaseName.trim();
+      if (!cleanName) {
+        setFormMsg("يرجى إدخال اسم الصنف الجديد المراد شراؤه.");
+        return;
+      }
+
+      const cleanSalePrice = Math.max(0, Number(newPurchaseSalePrice) || 0);
+      const createdProduct = {
+        id: "prod-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+        name: cleanName,
+        category: selectedAccount,
+        stock: cleanQty,
+        cost: cleanCost,
+        price: cleanSalePrice,
+      };
+
+      setProductsByAccount((prev) => {
+        const list = prev[selectedAccount] || [];
+        return {
+          ...prev,
+          [selectedAccount]: [createdProduct, ...list],
+        };
+      });
+      setSelectedProductIndex(0);
+
+      const titleText = note.trim()
+        ? cleanName + " (×" + cleanQty + ") - " + note.trim()
+        : cleanName + " (×" + cleanQty + ")";
+
+      addEntryToAccount({
+        id: Date.now(),
+        kind: "شراء",
+        title: titleText,
+        amount: -total,
+        profit: 0,
+        time: "الآن",
+      });
+
+      setNewPurchaseName("");
+      setNewPurchaseSalePrice("");
+      setIsNewPurchaseItem(false);
+      setNote("");
+      setFormMsg("");
+      setScreen("summary");
+      return;
+    }
+
+    if (!currentProduct) {
+      setFormMsg("لا يوجد صنف في هذا الحساب. فعّلي خيار صنف جديد أو أضيفي صنفاً من الجرد.");
+      return;
+    }
+
     const titleText = note.trim()
       ? currentProduct.name + " (×" + cleanQty + ") - " + note.trim()
       : currentProduct.name + " (×" + cleanQty + ")";
 
+    updateProductStock(currentProduct.id, cleanQty);
     addEntryToAccount({
       id: Date.now(),
       kind: "شراء",
@@ -190,6 +411,7 @@ export default function App() {
     });
 
     setNote("");
+    setFormMsg("");
     setScreen("summary");
   };
 
@@ -225,6 +447,94 @@ export default function App() {
     }));
   };
 
+  const resetProductForm = () => {
+    setEditingProductId(null);
+    setProdName("");
+    setProdStock("");
+    setProdCost("");
+    setProdPrice("");
+  };
+
+  const handleSaveProduct = (e) => {
+    e.preventDefault();
+    const cleanName = prodName.trim();
+    if (!cleanName) {
+      setInvMsg("يرجى إدخال اسم الصنف.");
+      return;
+    }
+
+    const cleanStock = Math.max(0, parseInt(prodStock, 10) || 0);
+    const cleanCost = Math.max(0, parseFloat(prodCost) || 0);
+    const cleanPrice = Math.max(0, parseFloat(prodPrice) || 0);
+
+    setProductsByAccount((prev) => {
+      const list = prev[selectedAccount] || [];
+      if (editingProductId) {
+        return {
+          ...prev,
+          [selectedAccount]: list.map((item) =>
+            item.id === editingProductId
+              ? {
+                  ...item,
+                  name: cleanName,
+                  stock: cleanStock,
+                  cost: cleanCost,
+                  price: cleanPrice,
+                }
+              : item
+          ),
+        };
+      }
+
+      const newItem = {
+        id: "prod-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+        name: cleanName,
+        category: selectedAccount,
+        stock: cleanStock,
+        cost: cleanCost,
+        price: cleanPrice,
+      };
+
+      return {
+        ...prev,
+        [selectedAccount]: [newItem, ...list],
+      };
+    });
+
+    setInvMsg(
+      editingProductId ? "تم تحديث الصنف وحفظه." : "تمت إضافة الصنف إلى " + selectedAccount + "."
+    );
+    resetProductForm();
+  };
+
+  const handleStartEditProduct = (item) => {
+    setEditingProductId(item.id);
+    setProdName(item.name);
+    setProdStock(String(item.stock));
+    setProdCost(String(item.cost));
+    setProdPrice(String(item.price));
+    setInvMsg("");
+  };
+
+  const handleDeleteProduct = (productId) => {
+    if (!window.confirm("هل أنت متأكدة من حذف هذا الصنف من الجرد؟")) return;
+    setProductsByAccount((prev) => {
+      const list = prev[selectedAccount] || [];
+      return {
+        ...prev,
+        [selectedAccount]: list.filter((item) => item.id !== productId),
+      };
+    });
+    if (editingProductId === productId) {
+      resetProductForm();
+    }
+    setInvMsg("تم حذف الصنف من الجرد.");
+  };
+
+  const handleQuickStockStep = (productId, diff) => {
+    updateProductStock(productId, diff);
+  };
+
   if (screen === "lock") {
     return (
       <div className="app-bg" dir="rtl">
@@ -238,7 +548,7 @@ export default function App() {
 
           <div className="field-group">
             <div className="field-header-row">
-              <span className="field-label">اختر الحساب</span>
+              <span className="field-label">اختر القسم / الحساب</span>
               <span className="selected-badge">المحدد: {selectedAccount}</span>
             </div>
 
@@ -249,7 +559,10 @@ export default function App() {
                   <button
                     key={acc}
                     type="button"
-                    onClick={() => setSelectedAccount(acc)}
+                    onClick={() => {
+                      setSelectedAccount(acc);
+                      setSelectedProductIndex(0);
+                    }}
                     className={"acc-btn " + (isSel ? "acc-btn-active" : "")}
                   >
                     {acc}
@@ -263,7 +576,7 @@ export default function App() {
               onClick={() => setShowAddForm((v) => !v)}
               className="add-acc-dash-btn"
             >
-              + إضافة حساب
+              + إضافة حساب / قسم
             </button>
           </div>
 
@@ -326,18 +639,49 @@ export default function App() {
     );
   }
 
-  const saleTotal = (Math.max(1, Number(qty) || 1) * (Number(unitPrice) || 0)).toFixed(2);
-  const saleEstProfit = (
-    Math.max(1, Number(qty) || 1) * Math.max(0, (Number(unitPrice) || 0) - currentProduct.cost)
+  const saleTotal = (
+    Math.max(1, Number(qty) || 1) * (Number(unitPrice) || 0)
   ).toFixed(2);
-  const purchaseTotal = (Math.max(1, Number(qty) || 1) * (Number(unitCost) || 0)).toFixed(2);
-  const nextStock = currentProduct.stock + Math.max(1, Number(qty) || 1);
+  const saleEstProfit = (
+    Math.max(1, Number(qty) || 1) *
+    Math.max(0, (Number(unitPrice) || 0) - Number(currentProduct ? currentProduct.cost : 0))
+  ).toFixed(2);
+  const purchaseTotal = (
+    Math.max(1, Number(qty) || 1) * (Number(unitCost) || 0)
+  ).toFixed(2);
+  const nextStock = isNewPurchaseItem
+    ? Math.max(1, Number(qty) || 1)
+    : (currentProduct ? Number(currentProduct.stock) || 0 : 0) +
+      Math.max(1, Number(qty) || 1);
 
   return (
     <div className="app-bg" dir="rtl">
       <div className="phone-card">
         <div className="top-meta-bar">
-          <span className="date-chip">اليوم، 9 ديسمبر</span>
+          <div className="account-switcher-row">
+            {accounts.map((acc) => (
+              <button
+                key={acc}
+                type="button"
+                onClick={() => {
+                  setSelectedAccount(acc);
+                  setSelectedProductIndex(0);
+                  resetProductForm();
+                  setIsNewPurchaseItem(false);
+                  setNewPurchaseName("");
+                  setNewPurchaseSalePrice("");
+                  setInvMsg("");
+                  setFormMsg("");
+                }}
+                className={
+                  "mini-acc-chip " + (selectedAccount === acc ? "mini-acc-chip-active" : "")
+                }
+              >
+                {acc}
+              </button>
+            ))}
+          </div>
+
           <div className="right-brand-mini">
             <div>
               <div className="mini-title">حساب</div>
@@ -386,155 +730,405 @@ export default function App() {
           )}
         </div>
 
-        <div className="nav-bar-4">
+        <div className="nav-bar-5">
+          <button
+            type="button"
+            onClick={() => switchTab("inventory")}
+            className={"tab-5 " + (screen === "inventory" ? "tab-5-active" : "")}
+          >
+            الجرد
+          </button>
           <button
             type="button"
             onClick={() => switchTab("sale")}
-            className={"tab-4 " + (screen === "sale" ? "tab-4-active" : "")}
+            className={"tab-5 " + (screen === "sale" ? "tab-5-active" : "")}
           >
             بيع
           </button>
           <button
             type="button"
             onClick={() => switchTab("purchase")}
-            className={"tab-4 " + (screen === "purchase" ? "tab-4-active" : "")}
+            className={"tab-5 " + (screen === "purchase" ? "tab-5-active" : "")}
           >
             شراء
           </button>
           <button
             type="button"
             onClick={() => switchTab("expense")}
-            className={"tab-4 " + (screen === "expense" ? "tab-4-active" : "")}
+            className={"tab-5 " + (screen === "expense" ? "tab-5-active" : "")}
           >
             مصروف
           </button>
           <button
             type="button"
             onClick={() => switchTab("summary")}
-            className={"tab-4 " + (screen === "summary" ? "tab-4-active" : "")}
+            className={"tab-5 " + (screen === "summary" ? "tab-5-active" : "")}
           >
-            ملخص اليوم
+            الملخص
           </button>
         </div>
 
         {formMsg && <div className="info-msg">{formMsg}</div>}
 
-        {screen === "sale" && (
-          <div>
-            <div className="block-label">الصنف / المنتج</div>
-            <div className="soft-panel">
-              <select
-                value={selectedProductIndex}
-                onChange={(e) => handleProductChange(e.target.value)}
-                className="select-clean"
-              >
-                {PRODUCTS.map((p, idx) => (
-                  <option key={p.name} value={idx}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <div className="stock-meta">
-                <span className="avail-tag">{currentProduct.stock} متوفر</span>
-                <span>التكلفة ${currentProduct.cost.toFixed(2)}</span>
-              </div>
-            </div>
-
-            <div className="soft-panel row-between">
+        {screen === "inventory" && (
+          <div className="inventory-section">
+            <div className="inventory-header-card">
               <div>
-                <div className="panel-title">الكمية</div>
-                <div className="panel-sub">عدد الوحدات</div>
+                <div className="panel-title">جرد {selectedAccount}</div>
+                <div className="panel-sub">
+                  {currentProducts.length} أصناف · {totalInventoryPieces} قطعة إجمالية
+                </div>
               </div>
-              <div className="stepper">
-                <button
-                  type="button"
-                  onClick={() => setQty((q) => Math.max(1, Number(q) - 1))}
-                  className="step-btn"
-                >
-                  -
-                </button>
-                <span className="step-val">{qty}</span>
-                <button
-                  type="button"
-                  onClick={() => setQty((q) => Number(q) + 1)}
-                  className="step-btn"
-                >
-                  +
-                </button>
-              </div>
+              <span className="inv-count-pill">{filteredInventory.length} ظاهر</span>
             </div>
 
-            <div className="soft-panel row-between">
-              <span className="panel-title">سعر الوحدة</span>
-              <input
-                type="number"
-                step="0.5"
-                value={unitPrice}
-                onChange={(e) => setUnitPrice(e.target.value)}
-                className="num-input-box"
-              />
-            </div>
-
-            <div className="soft-panel">
-              <div className="row-between">
-                <span className="panel-title">ملاحظة</span>
-                <span className="opt-tag">اختياري</span>
-              </div>
+            <div className="inv-search-box">
+              <span className="inv-search-icon">🔍</span>
               <input
                 type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="اسم العميل، رقم الإيصال، أو ملاحظة..."
+                value={inventorySearch}
+                onChange={(e) => setInventorySearch(e.target.value)}
+                placeholder="ابحث عن صنف... مثلاً: بجامة قطن فليس"
+                className="inv-search-input"
+              />
+              {inventorySearch && (
+                <button
+                  type="button"
+                  onClick={() => setInventorySearch("")}
+                  className="inv-clear-btn"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveProduct} className="soft-panel inv-form-card">
+              <div className="row-between">
+                <span className="panel-title">
+                  {editingProductId ? "تعديل صنف" : "إضافة صنف جديد"}
+                </span>
+                {editingProductId && (
+                  <button
+                    type="button"
+                    onClick={resetProductForm}
+                    className="del-link-btn"
+                  >
+                    إلغاء التعديل
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="text"
+                value={prodName}
+                onChange={(e) => setProdName(e.target.value)}
+                placeholder="اسم الصنف (مثال: بجامة قطن فليس)"
                 className="soft-input top-sm"
               />
-            </div>
 
-            <div className="live-summary-card">
-              <div className="row-between">
-                <span className="muted-light">الملخص المباشر</span>
-                <span className="margin-chip">هامش 30.0%</span>
+              <div className="inv-three-grid top-sm">
+                <div>
+                  <label className="inv-mini-label">الكمية</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={prodStock}
+                    onChange={(e) => setProdStock(e.target.value)}
+                    placeholder="0"
+                    className="soft-input"
+                  />
+                </div>
+                <div>
+                  <label className="inv-mini-label">التكلفة</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={prodCost}
+                    onChange={(e) => setProdCost(e.target.value)}
+                    placeholder="0.00"
+                    className="soft-input"
+                  />
+                </div>
+                <div>
+                  <label className="inv-mini-label">سعر البيع</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={prodPrice}
+                    onChange={(e) => setProdPrice(e.target.value)}
+                    placeholder="0.00"
+                    className="soft-input"
+                  />
+                </div>
               </div>
-              <div className="row-between top-sm">
-                <span>المبلغ الإجمالي</span>
-                <strong className="big-money">${saleTotal}</strong>
-              </div>
-              <div className="row-between top-xs">
-                <span className="muted-light">الربح التقديري</span>
-                <span className="green-gain">+${saleEstProfit}</span>
-              </div>
-            </div>
 
-            <button type="button" onClick={handleSaveSale} className="primary-dark-btn">
-              حفظ الفاتورة
-            </button>
+              <button type="submit" className="primary-dark-btn top-sm">
+                {editingProductId ? "حفظ التعديلات" : "إضافة إلى الجرد"}
+              </button>
+            </form>
+
+            {invMsg && <div className="info-msg">{invMsg}</div>}
+
+            <div className="entries-stack top-sm">
+              {filteredInventory.length === 0 ? (
+                <div className="empty-inventory-box">
+                  <div className="empty-inv-title">
+                    {inventorySearch.trim()
+                      ? 'لا يوجد صنف يطابق البحث "' + inventorySearch.trim() + '"'
+                      : selectedAccount + " مصفّر حالياً"}
+                  </div>
+                  <div className="panel-sub">
+                    {inventorySearch.trim()
+                      ? "جرّب كلمة بحث أخرى أو امسح البحث لعرض جميع الأصناف."
+                      : "أضف أصنافك الأولى من النموذج بالأعلى وسيتم حفظها تلقائياً."}
+                  </div>
+                </div>
+              ) : (
+                filteredInventory.map((item) => (
+                  <div key={item.id} className="inv-item-card">
+                    <div className="row-between">
+                      <div>
+                        <div className="inv-item-name">{item.name}</div>
+                        <div className="panel-sub">
+                          تكلفة: ${Number(item.cost || 0).toFixed(2)} · بيع: $
+                          {Number(item.price || 0).toFixed(2)}
+                        </div>
+                      </div>
+                      <div className="inv-qty-badge">{Number(item.stock || 0)} قطعة</div>
+                    </div>
+
+                    <div className="inv-item-actions top-xs">
+                      <div className="stepper-sm">
+                        <button
+                          type="button"
+                          onClick={() => handleQuickStockStep(item.id, -1)}
+                          className="step-btn-sm"
+                        >
+                          -
+                        </button>
+                        <span className="step-val-sm">{Number(item.stock || 0)}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickStockStep(item.id, 1)}
+                          className="step-btn-sm"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <div className="inv-crud-btns">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditProduct(item)}
+                          className="inv-edit-btn"
+                        >
+                          تعديل
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(item.id)}
+                          className="del-link-btn"
+                        >
+                          حذف
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {screen === "sale" && (
+          <div>
+            <div className="block-label">الصنف / المنتج ({selectedAccount})</div>
+            {currentProducts.length === 0 ? (
+              <div className="empty-inventory-box">
+                <div className="empty-inv-title">لا توجد أصناف في {selectedAccount}</div>
+                <button
+                  type="button"
+                  onClick={() => switchTab("inventory")}
+                  className="dark-small-btn top-sm"
+                >
+                  إضافة صنف في الجرد
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="soft-panel">
+                  <select
+                    value={safeIndex}
+                    onChange={(e) => handleProductChange(e.target.value)}
+                    className="select-clean"
+                  >
+                    {currentProducts.map((p, idx) => (
+                      <option key={p.id} value={idx}>
+                        {p.name} ({p.stock} متوفر)
+                      </option>
+                    ))}
+                  </select>
+                  <div className="stock-meta">
+                    <span className="avail-tag">{currentProduct.stock} متوفر</span>
+                    <span>التكلفة ${Number(currentProduct.cost || 0).toFixed(2)}</span>
+                  </div>
+                </div>
+
+                <div className="soft-panel row-between">
+                  <div>
+                    <div className="panel-title">الكمية</div>
+                    <div className="panel-sub">عدد الوحدات</div>
+                  </div>
+                  <div className="stepper">
+                    <button
+                      type="button"
+                      onClick={() => setQty((q) => Math.max(1, Number(q) - 1))}
+                      className="step-btn"
+                    >
+                      -
+                    </button>
+                    <span className="step-val">{qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => setQty((q) => Number(q) + 1)}
+                      className="step-btn"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="soft-panel row-between">
+                  <span className="panel-title">سعر الوحدة</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={unitPrice}
+                    onChange={(e) => setUnitPrice(e.target.value)}
+                    className="num-input-box"
+                  />
+                </div>
+
+                <div className="soft-panel">
+                  <div className="row-between">
+                    <span className="panel-title">ملاحظة</span>
+                    <span className="opt-tag">اختياري</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="اسم العميل، رقم الإيصال، أو ملاحظة..."
+                    className="soft-input top-sm"
+                  />
+                </div>
+
+                <div className="live-summary-card">
+                  <div className="row-between">
+                    <span className="muted-light">الملخص المباشر</span>
+                    <span className="margin-chip">يخصم من الجرد</span>
+                  </div>
+                  <div className="row-between top-sm">
+                    <span>المبلغ الإجمالي</span>
+                    <strong className="big-money">${saleTotal}</strong>
+                  </div>
+                  <div className="row-between top-xs">
+                    <span className="muted-light">الربح التقديري</span>
+                    <span className="green-gain">+${saleEstProfit}</span>
+                  </div>
+                </div>
+
+                <button type="button" onClick={handleSaveSale} className="primary-dark-btn">
+                  حفظ الفاتورة
+                </button>
+              </>
+            )}
           </div>
         )}
 
         {screen === "purchase" && (
           <div>
-            <div className="block-label">الصنف / المنتج</div>
-            <div className="soft-panel">
-              <select
-                value={selectedProductIndex}
-                onChange={(e) => handleProductChange(e.target.value)}
-                className="select-clean"
+            <div className="row-between" style={{ marginBottom: "8px" }}>
+              <span className="block-label" style={{ marginBottom: 0 }}>
+                الصنف / المنتج ({selectedAccount})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNewPurchaseItem((v) => !v);
+                  setFormMsg("");
+                }}
+                className="mini-acc-chip mini-acc-chip-active"
               >
-                {PRODUCTS.map((p, idx) => (
-                  <option key={p.name} value={idx}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <div className="stock-meta">
-                <span>المخزون الحالي: {currentProduct.stock}</span>
-                <span>آخر تكلفة ${currentProduct.cost.toFixed(2)}</span>
-              </div>
+                {isNewPurchaseItem ? "اختيار من الأصناف الحالية" : "+ صنف جديد"}
+              </button>
             </div>
+
+            {isNewPurchaseItem ? (
+              <div className="soft-panel">
+                <div className="panel-title" style={{ marginBottom: "8px" }}>
+                  بيانات الصنف الجديد
+                </div>
+                <input
+                  type="text"
+                  value={newPurchaseName}
+                  onChange={(e) => setNewPurchaseName(e.target.value)}
+                  placeholder="اسم الصنف الجديد (مثلاً: كنزة قطن شتوية)"
+                  className="soft-input"
+                />
+                <div className="inv-three-grid top-sm" style={{ gridTemplateColumns: "1fr" }}>
+                  <div>
+                    <label className="inv-mini-label">سعر البيع المقترح (اختياري)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={newPurchaseSalePrice}
+                      onChange={(e) => setNewPurchaseSalePrice(e.target.value)}
+                      placeholder="0.00"
+                      className="soft-input"
+                    />
+                  </div>
+                </div>
+                <div className="stock-meta top-sm">
+                  <span className="avail-tag">مخزون البداية: {Math.max(1, Number(qty) || 1)}</span>
+                  <span>سيُضاف إلى {selectedAccount}</span>
+                </div>
+              </div>
+            ) : currentProducts.length === 0 ? (
+              <div className="empty-inventory-box">
+                <div className="empty-inv-title">لا توجد أصناف في {selectedAccount}</div>
+                <div className="panel-sub">
+                  فيكي تضيفي صنف جديد مباشرةً من زر "+ صنف جديد" بالأعلى أو من واجهة الجرد.
+                </div>
+              </div>
+            ) : (
+              <div className="soft-panel">
+                <select
+                  value={safeIndex}
+                  onChange={(e) => handleProductChange(e.target.value)}
+                  className="select-clean"
+                >
+                  {currentProducts.map((p, idx) => (
+                    <option key={p.id} value={idx}>
+                      {p.name} ({p.stock} متوفر)
+                    </option>
+                  ))}
+                </select>
+                <div className="stock-meta">
+                  <span className="avail-tag">{currentProduct.stock} متوفر</span>
+                  <span>المخزون بعد الإضافة: {nextStock}</span>
+                </div>
+              </div>
+            )}
 
             <div className="soft-panel row-between">
               <div>
-                <div className="panel-title">الكمية المشتراة</div>
-                <div className="panel-sub">تضاف إلى المخزون</div>
+                <div className="panel-title">الكمية</div>
+                <div className="panel-sub">عدد الوحدات المشتراة</div>
               </div>
               <div className="stepper">
                 <button
@@ -556,7 +1150,7 @@ export default function App() {
             </div>
 
             <div className="soft-panel row-between">
-              <span className="panel-title">تكلفة شراء الوحدة</span>
+              <span className="panel-title">تكلفة الوحدة</span>
               <input
                 type="number"
                 step="0.5"
@@ -568,60 +1162,59 @@ export default function App() {
 
             <div className="soft-panel">
               <div className="row-between">
-                <span className="panel-title">المورد / ملاحظة</span>
+                <span className="panel-title">ملاحظة</span>
                 <span className="opt-tag">اختياري</span>
               </div>
               <input
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="اسم المورد، رقم الفاتورة، أو ملاحظة..."
+                placeholder="اسم المورد أو رقم الفاتورة..."
                 className="soft-input top-sm"
               />
             </div>
 
-            <div className="soft-panel">
+            <div className="live-summary-card">
               <div className="row-between">
-                <span className="panel-title">ملخص فاتورة الشراء</span>
-                <span className="stock-add-chip">+{qty} للمخزون</span>
+                <span className="muted-light">الملخص المباشر</span>
+                <span className="margin-chip">
+                  {isNewPurchaseItem ? "يضيف صنف ويزيد الجرد" : "يزيد الجرد"}
+                </span>
               </div>
               <div className="row-between top-sm">
                 <span>إجمالي الشراء</span>
-                <strong className="big-dark-money">${purchaseTotal}</strong>
-              </div>
-              <div className="row-between top-xs">
-                <span className="panel-sub">المخزون بعد الشراء</span>
-                <span className="panel-title">{nextStock} وحدة</span>
+                <strong className="big-money">${purchaseTotal}</strong>
               </div>
             </div>
 
             <button type="button" onClick={handleSavePurchase} className="primary-dark-btn">
-              حفظ فاتورة الشراء
+              حفظ الشراء
             </button>
           </div>
         )}
 
         {screen === "expense" && (
           <div>
-            <div className="block-label">تصنيف المصروف</div>
-            <div className="cat-grid">
-              {["كهرباء", "نقل", "صيانة", "أخرى"].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setExpenseCategory(cat)}
-                  className={"cat-btn " + (expenseCategory === cat ? "cat-btn-active" : "")}
-                >
-                  {cat}
-                </button>
-              ))}
+            <div className="soft-panel">
+              <div className="panel-title">نوع المصروف</div>
+              <select
+                value={expenseCategory}
+                onChange={(e) => setExpenseCategory(e.target.value)}
+                className="select-clean top-sm"
+              >
+                <option value="كهرباء">كهرباء</option>
+                <option value="إيجار">إيجار</option>
+                <option value="نقل وتوصيل">نقل وتوصيل</option>
+                <option value="مستلزمات وتغليف">مستلزمات وتغليف</option>
+                <option value="أخرى">أخرى</option>
+              </select>
             </div>
 
             <div className="soft-panel row-between">
-              <span className="panel-title">مبلغ المصروف</span>
+              <span className="panel-title">المبلغ</span>
               <input
                 type="number"
-                step="1"
+                step="0.5"
                 value={expenseAmount}
                 onChange={(e) => setExpenseAmount(e.target.value)}
                 className="num-input-box"
@@ -629,22 +1222,15 @@ export default function App() {
             </div>
 
             <div className="soft-panel">
-              <div className="row-between">
-                <span className="panel-title">مصدر الدفع</span>
-                <span className="panel-sub">يخصم من الصندوق</span>
-              </div>
-              <div className="pay-grid top-sm">
-                {["نقداً من الصندوق", "من رأس المال"].map((src) => (
-                  <button
-                    key={src}
-                    type="button"
-                    onClick={() => setPaySource(src)}
-                    className={"pay-btn " + (paySource === src ? "pay-btn-active" : "")}
-                  >
-                    {src}
-                  </button>
-                ))}
-              </div>
+              <div className="panel-title">مصدر الدفع</div>
+              <select
+                value={paySource}
+                onChange={(e) => setPaySource(e.target.value)}
+                className="select-clean top-sm"
+              >
+                <option value="نقداً من الصندوق">نقداً من الصندوق</option>
+                <option value="تحويل بنكي">تحويل بنكي</option>
+              </select>
             </div>
 
             <div className="soft-panel">
@@ -656,24 +1242,9 @@ export default function App() {
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="تفاصيل المصروف، اسم المستلم، أو رقم الإيصال..."
+                placeholder="تفاصيل إضافية للمصروف..."
                 className="soft-input top-sm"
               />
-            </div>
-
-            <div className="soft-panel">
-              <div className="row-between">
-                <span className="panel-title">ملخص المصروف</span>
-                <span className="cat-pill">{expenseCategory}</span>
-              </div>
-              <div className="row-between top-sm">
-                <span>قيمة المصروف</span>
-                <strong className="big-dark-money">${Number(expenseAmount || 0).toFixed(2)}</strong>
-              </div>
-              <div className="row-between top-xs">
-                <span className="panel-sub">الأثر على صافي اليوم</span>
-                <span className="red-loss">-${Number(expenseAmount || 0).toFixed(2)}</span>
-              </div>
             </div>
 
             <button type="button" onClick={handleSaveExpense} className="primary-dark-btn">
@@ -684,85 +1255,77 @@ export default function App() {
 
         {screen === "summary" && (
           <div>
-            <div className="dark-profit-card">
-              <div className="row-between">
-                <span className="muted-light">صافي ربح اليوم</span>
-                <span className="margin-chip">هامش 23.1%</span>
+            <div className="summary-grid">
+              <div className="stat-card">
+                <div className="stat-label">إجمالي المبيعات</div>
+                <div className="stat-val">${totalSales.toFixed(2)}</div>
               </div>
-              <div className="hero-profit">
-                {netDailyProfit >= 0 ? "+" : "-"}${Math.abs(netDailyProfit).toFixed(2)}
+              <div className="stat-card">
+                <div className="stat-label">إجمالي المشتريات</div>
+                <div className="stat-val">${totalPurchases.toFixed(2)}</div>
               </div>
-              <div className="row-between top-sm">
-                <span className="muted-light">الربح التقديري للمبيعات</span>
-                <span className="green-gain">+${estimatedProfit.toFixed(2)}</span>
+              <div className="stat-card">
+                <div className="stat-label">إجمالي المصاريف</div>
+                <div className="stat-val">${totalExpenses.toFixed(2)}</div>
               </div>
-            </div>
-
-            <div className="soft-panel row-between">
-              <div>
-                <div className="panel-title">إجمالي المبيعات</div>
-                <div className="panel-sub">
-                  {currentEntries.filter((e) => e.kind === "بيع").length} فواتير بيع
-                </div>
-              </div>
-              <strong className="big-dark-money">${totalSales.toFixed(2)}</strong>
-            </div>
-
-            <div className="two-stat-grid">
-              <div className="soft-panel">
-                <div className="panel-title">إجمالي المشتريات</div>
-                <strong className="stat-val">${totalPurchases.toFixed(2)}</strong>
-                <div className="panel-sub">فواتير شراء</div>
-              </div>
-              <div className="soft-panel">
-                <div className="panel-title">إجمالي المصاريف</div>
-                <strong className="stat-val">${totalExpenses.toFixed(2)}</strong>
-                <div className="panel-sub">مصاريف اليوم</div>
+              <div className="stat-card">
+                <div className="stat-label">صافي الربح التقديري</div>
+                <div className="stat-val green-gain">${netDailyProfit.toFixed(2)}</div>
               </div>
             </div>
 
-            <div className="row-between top-md">
-              <span className="block-label-inline">قيود اليوم</span>
-              <span className="panel-sub">{filteredEntries.length} قيود</span>
-            </div>
-
-            <div className="filter-row">
-              {["الكل", "مبيعات", "مشتريات", "مصاريف"].map((f) => (
+            <div className="filter-row top-sm">
+              {["الكل", "مبيعات", "مشتريات", "مصاريف"].map((t) => (
                 <button
-                  key={f}
+                  key={t}
                   type="button"
-                  onClick={() => setFilterType(f)}
-                  className={"filter-chip " + (filterType === f ? "filter-chip-active" : "")}
+                  onClick={() => setFilterType(t)}
+                  className={"filter-chip " + (filterType === t ? "filter-chip-active" : "")}
                 >
-                  {f}
+                  {t}
                 </button>
               ))}
             </div>
 
-            <div className="entries-stack">
-              {filteredEntries.map((item) => (
-                <div key={item.id} className="entry-card">
-                  <div className="row-between">
-                    <div>
-                      <span className={"kind-tag kind-" + item.kind}>{item.kind}</span>
-                      <span className="entry-title">{item.title}</span>
-                    </div>
-                    <strong className={item.amount >= 0 ? "green-gain" : "red-loss"}>
-                      {item.amount >= 0 ? "+" : "-"}${Math.abs(item.amount).toFixed(2)}
-                    </strong>
-                  </div>
-                  <div className="row-between top-xs">
-                    <span className="panel-sub">{item.time}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteEntry(item.id)}
-                      className="del-link-btn"
-                    >
-                      حذف
-                    </button>
+            <div className="entries-stack top-sm">
+              {filteredEntries.length === 0 ? (
+                <div className="empty-inventory-box">
+                  <div className="empty-inv-title">لا توجد قيود مسجلة بعد</div>
+                  <div className="panel-sub">
+                    أي عملية بيع أو شراء أو مصروف تسجليها ستظهر هنا فوراً.
                   </div>
                 </div>
-              ))}
+              ) : (
+                filteredEntries.map((entry) => (
+                  <div key={entry.id} className="entry-card">
+                    <div className="row-between">
+                      <div>
+                        <span className="entry-kind-tag">{entry.kind}</span>
+                        <div className="entry-title">{entry.title}</div>
+                        <div className="panel-sub">{entry.time}</div>
+                      </div>
+                      <div className="entry-right">
+                        <strong
+                          className={
+                            entry.amount >= 0 ? "green-gain" : "neg-amount"
+                          }
+                        >
+                          {entry.amount >= 0
+                            ? `+$${Number(entry.amount).toFixed(2)}`
+                            : `-$${Math.abs(Number(entry.amount)).toFixed(2)}`}
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEntry(entry.id)}
+                          className="del-link-btn"
+                        >
+                          حذف
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         )}
